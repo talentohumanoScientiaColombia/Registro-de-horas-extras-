@@ -370,6 +370,18 @@ async function apiPost(obj){
 // Consultas que solo leen (o que se pueden repetir sin riesgo): si una petición se queda
 // "colgada" en la conexión, se cancela y se reintenta sola (esperas de 8, 15 y 30 s).
 const ESPERAS=[8000,15000,30000];
+// Guardar también se reintenta solo: el Apps Script reconoce el mismo envío (mismo ID) y nunca lo duplica.
+const ESPERAS_GUARDAR=[15000,20000,30000];
+async function apiGuardar(obj,avisar){
+  for(let i=1;i<=3;i++){
+    try{
+      if(i>1&&avisar)avisar(i);
+      const r=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(obj),signal:conTiempo(ESPERAS_GUARDAR[i-1])});
+      return await r.json();
+    }catch(e){}
+  }
+  throw new Error("sin respuesta");
+}
 async function apiLeer(obj,avisar){
   let ultimo;
   for(let i=1;i<=3;i++){
@@ -536,7 +548,7 @@ function actualizar(){
   else if(!$("nomina").value||!$("jefe").value)estado="Falta la nómina o el coordinador.";
   else if(incompleta)estado="Hay filas incompletas (revisa pagadas/compensadas, fecha de compensación, OP - NR, actividad y, si es festivo, qué se registra).";
   else if(!firmado)estado="Falta la firma.";
-  $("estado").textContent=enviando?"Enviando…":estado;
+  if(!enviando)$("estado").textContent=estado;else if(!/reintentando/.test($("estado").textContent))$("estado").textContent="Enviando y confirmando…";
   $("enviar").disabled=enviando||estado!=="Todo listo para enviar.";
 }
 
@@ -595,7 +607,7 @@ $("pendientes").addEventListener("click",async e=>{
       if(r.estado==="no_encontrado"){p.estado="No llegó: ya puedes reenviar";p.puedeReenviar=true;guardarPend(l);return;}
       throw new Error(r.error||"No se pudo consultar.");
     }else{
-      const r=await apiPost(p.payload);
+      const r=await apiGuardar(p.payload);
       if(r.ok){guardarPend(l.filter(x=>x.envioId!==id));mostrarResultado(true,`✅ Envío <b>${esc(r.envio)}</b> guardado (${r.ids.length} registro(s)).`);return;}
       p.estado=r.error||"No se pudo guardar";p.puedeReenviar=true;guardarPend(l);
     }
@@ -614,7 +626,7 @@ $("enviar").onclick=async()=>{
   const l=pendientes();l.push({envioId,payload,resumen,cuando:new Date().toLocaleString("es-CO"),estado:"",puedeReenviar:false});ls.set("he_pendientes",l);
   enviando=true;actualizar();$("resultado").innerHTML="";
   try{
-    const r=await apiPost(payload);
+    const r=await apiGuardar(payload,i=>{$("estado").textContent=`La conexión está lenta, reintentando (${i} de 3)… No cierres la página.`;});
     if(r.ok){
       guardarPend(pendientes().filter(x=>x.envioId!==envioId));
       filas=[];borrarFirma();seq=0;$("nomina").value="";$("jefe").value="";nuevaFila();
@@ -786,8 +798,10 @@ function pdfPie(doc,firma,coord){
 const estPdf={theme:"grid",styles:{font:"helvetica",fontSize:7,cellPadding:1.2,lineColor:[70,70,70],lineWidth:0.2,textColor:20,halign:"center",valign:"middle"},headStyles:{fillColor:[220,232,245],textColor:[25,45,70],fontStyle:"bold",fontSize:6.3,halign:"center",valign:"middle"},footStyles:{fillColor:[255,255,255],textColor:20,fontStyle:"bold"},margin:{left:10,right:10,top:12}};
 function regsCoord(){const c=$("a-coord").value;return DATA.registros.filter(g=>g.coordinador===c).sort(ordenReg);}
 // Las firmas se traen de Google solo cuando se saca un PDF (y se guardan para la próxima vez)
+// Usa la firma del envío MÁS RECIENTE del coordinador en el período (el de número HE más alto)
 async function firmaCoord(regs){
-  const env=[...new Set(regs.map(g=>g.envioId))];
+  const num=g=>parseInt(String(g.envio||"").replace(/\D/g,""),10)||0;
+  const env=[...new Set(regs.slice().sort((a,b)=>num(b)-num(a)).map(g=>g.envioId))];
   const falta=env.filter(e=>!(e in DATA.firmas));
   if(falta.length){
     try{const r=await apiLeer({action:"admin",op:"firmas",clave:CLAVE,envios:falta});if(r.ok){falta.forEach(e=>DATA.firmas[e]=r.firmas[e]||"");}}catch(e){}
