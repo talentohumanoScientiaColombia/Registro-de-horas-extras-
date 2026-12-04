@@ -50,7 +50,11 @@
   input:disabled{background:#f1f4f7;color:#9aa5b1}
   .ro{background:#f1f4f7;color:#44505e}
   .fila{border:1px solid var(--borde);border-radius:9px;padding:12px;margin-bottom:10px;background:#fcfdfe}
-  .fila-top{display:grid;grid-template-columns:2.2fr 1.2fr .9fr .9fr auto;gap:10px;align-items:end}
+  .fila-top{display:grid;grid-template-columns:1.8fr 1.1fr 1.3fr 1.3fr auto;gap:10px;align-items:end}
+  .hora12{display:flex;align-items:center;gap:3px}
+  .hora12 select{padding:9px 4px;text-align:center;min-width:0;flex:1}
+  .hora12 select:last-child{flex:1.4}
+  .hora12 span{font-weight:700;color:var(--gris)}
   .fila-2{display:grid;grid-template-columns:1.1fr 1fr .9fr 2fr;gap:10px;align-items:end;margin-top:10px}
   .num{font-size:12px;font-weight:700;color:var(--azul-medio);margin-bottom:6px}
   .acciones{display:flex;gap:6px}
@@ -92,6 +96,8 @@
   .ok{background:var(--verde-suave);color:var(--verde);border-radius:8px;padding:12px;margin-top:10px;font-size:14px}
   .oculto{display:none!important}
   @media (max-width:520px){
+    .fila-top .f-hora{grid-column:1/-1}
+    .hora12 select{font-size:16px}
     .head{grid-template-columns:1fr 172px!important}
     .h-logo{grid-column:1/-1;border-right:0!important;border-bottom:1px solid var(--borde);padding:8px!important}
     .h-tit{text-align:left!important;align-items:flex-start!important}
@@ -106,6 +112,7 @@
     .g3{grid-template-columns:1fr}
     .fila-top{grid-template-columns:1fr 1fr}
     .fila-top .f-emp{grid-column:1/-1}
+    .fila-top .f-fecha{grid-column:1/-1}
     .fila-top .acciones{grid-column:1/-1;justify-content:flex-end}
     .fila-2{grid-template-columns:1fr 1fr}
     .fila-2 .f-mot{grid-column:1/-1}
@@ -159,7 +166,7 @@
 
   <div class="card">
     <h2>2. Horas extras por empleado</h2>
-    <p class="nota" style="margin-top:-6px">Escribe <b>desde qué hora empezó la hora extra</b> y <b>hasta qué hora fue</b>, con minutos si hace falta. Solo se reconocen <b>bloques completos de 30 minutos contados desde la hora de inicio</b>: si empezó a las 2:45 p. m. y terminó a las 4:20 p. m., se reconocen 1 h 30 min (hasta las 4:15 p. m.). El formulario reparte solo las horas entre diurna y nocturna, y entre día normal y domingo o festivo.</p>
+    <p class="nota" style="margin-top:-6px">Escribe <b>desde qué hora empezó la hora extra</b> y <b>hasta qué hora fue</b>, escogiendo hora, minutos y a. m. o p. m. Solo se reconocen <b>bloques completos de 30 minutos contados desde la hora de inicio</b>: si empezó a las 2:45 p. m. y terminó a las 4:20 p. m., se reconocen 1 h 30 min (hasta las 4:15 p. m.). El formulario reparte solo las horas entre diurna y nocturna, y entre día normal y domingo o festivo.</p>
     <div id="filas"></div>
     <button class="btn sec" id="agregar" type="button">+ Agregar empleado</button>
   </div>
@@ -409,7 +416,14 @@ async function cargarListas(){
  * FORMULARIO
  * ============================================================ */
 let filas=[], seq=0;
-function filaVacia(base){return Object.assign({id:++seq,emp:"",fecha:"",desde:"",hasta:"",modo:"",fcomp:"",op:"",motivo:"",tipo:""},base||{});}
+function filaVacia(base){return Object.assign({id:++seq,emp:"",fecha:"",desde:"",hasta:"",modo:"",fcomp:"",op:"",motivo:"",tipo:"",
+  desde_h:"",desde_m:"",desde_ap:"",hasta_h:"",hasta_m:"",hasta_ap:""},base||{});}
+// Hora en formato de 12 horas (igual en computador, celular y tablet): hora + minutos + a. m./p. m.
+const OPC_H='<option value="">--</option>'+Array.from({length:12},(_,i)=>`<option value="${i+1}">${i+1}</option>`).join("");
+const OPC_M='<option value="">--</option>'+Array.from({length:60},(_,i)=>{const v=String(i).padStart(2,"0");return `<option value="${v}">${v}</option>`;}).join("");
+const OPC_AP='<option value="">--</option><option value="am">a. m.</option><option value="pm">p. m.</option>';
+function hora24(h,m,ap){if(!h||m===""||!ap)return "";let H=+h%12;if(ap==="pm")H+=12;return String(H).padStart(2,"0")+":"+m;}
+function campoHora(f,k){return `<div class="hora12"><select data-k="${k}_h" aria-label="Hora">${OPC_H}</select><span>:</span><select data-k="${k}_m" aria-label="Minutos">${OPC_M}</select><select data-k="${k}_ap" aria-label="a. m. o p. m.">${OPC_AP}</select></div>`;}
 function nuevaFila(base){filas.push(filaVacia(base));pintarFilas();}
 function empleadosNomina(){const n=$("nomina").value;return LISTAS.empleados.filter(e=>!n||!e.nom||e.nom===n);}
 function buscarEmp(nombre){const k=normNombre(nombre);return LISTAS.empleados.find(e=>e.n===k);}
@@ -422,9 +436,9 @@ function pintarFilas(){
       <div class="num">Fila ${i+1}</div>
       <div class="fila-top">
         <div class="f-emp"><label>Empleado * (escribe el nombre)</label><input list="lista-emp" data-k="emp" value="${esc(f.emp)}" placeholder="Buscar por nombre…" autocomplete="off"></div>
-        <div><label>Fecha de la hora extra *</label><input type="date" data-k="fecha" value="${esc(f.fecha)}" max="${hoy}"></div>
-        <div><label>Desde *</label><input type="time" step="60" data-k="desde" value="${esc(f.desde)}"></div>
-        <div><label>Hasta *</label><input type="time" step="60" data-k="hasta" value="${esc(f.hasta)}"></div>
+        <div class="f-fecha"><label>Fecha de la hora extra *</label><input type="date" data-k="fecha" value="${esc(f.fecha)}" max="${hoy}"></div>
+        <div class="f-hora"><label>Desde *</label>${campoHora(f,"desde")}</div>
+        <div class="f-hora"><label>Hasta *</label>${campoHora(f,"hasta")}</div>
         <div class="acciones">
           <button class="ico" type="button" data-acc="dup" title="Copiar esta fila para otro empleado">⧉</button>
           <button class="ico" type="button" data-acc="del" title="Eliminar fila">🗑</button>
@@ -441,11 +455,14 @@ function pintarFilas(){
       <div class="calc" id="calc-${f.id}"></div>
       <div id="msg-${f.id}"></div>
     </div>`).join("");
+  filas.forEach(f=>{const el=document.querySelector(`[data-id="${f.id}"]`);["desde","hasta"].forEach(k=>["h","m","ap"].forEach(p=>{const s=el.querySelector(`[data-k="${k}_${p}"]`);if(s)s.value=f[k+"_"+p];}));});
   actualizar();
 }
 const filaDe=el=>filas.find(f=>f.id===+el.closest(".fila").dataset.id);
 ["input","change"].forEach(ev=>$("filas").addEventListener(ev,e=>{
   const k=e.target.dataset.k;if(!k)return;const f=filaDe(e.target);f[k]=e.target.value;
+  const mh=/^(desde|hasta)_(h|m|ap)$/.exec(k);
+  if(mh){const c=mh[1];if(mh[2]==="h"&&f[c+"_h"]&&f[c+"_m"]===""){f[c+"_m"]="00";const s=e.target.closest(".hora12").querySelector(`[data-k="${c}_m"]`);if(s)s.value="00";}f[c]=hora24(f[c+"_h"],f[c+"_m"],f[c+"_ap"]);}
   if(k==="fecha"&&ev==="change"){if(!esFestivo(f.fecha))f.tipo="";pintarFilas();return;}
   actualizar();
 }));
@@ -456,7 +473,7 @@ $("filas").addEventListener("click",e=>{
   if(m){const f=filaDe(m);f.modo=m.dataset.modo;if(f.modo==="Pagadas")f.fcomp="";pintarFilas();return;}
   const b=e.target.closest("[data-acc]");if(!b)return;const f=filaDe(b);const i=filas.indexOf(f);
   if(b.dataset.acc==="del"){filas.splice(i,1);if(!filas.length)nuevaFila();else pintarFilas();}
-  else{filas.splice(i+1,0,filaVacia({fecha:f.fecha,desde:f.desde,hasta:f.hasta,modo:f.modo,fcomp:f.fcomp,op:f.op,motivo:f.motivo,tipo:f.tipo}));pintarFilas();}
+  else{filas.splice(i+1,0,filaVacia({fecha:f.fecha,desde:f.desde,hasta:f.hasta,desde_h:f.desde_h,desde_m:f.desde_m,desde_ap:f.desde_ap,hasta_h:f.hasta_h,hasta_m:f.hasta_m,hasta_ap:f.hasta_ap,modo:f.modo,fcomp:f.fcomp,op:f.op,motivo:f.motivo,tipo:f.tipo}));pintarFilas();}
 });
 $("agregar").onclick=()=>nuevaFila();
 $("nomina").onchange=()=>pintarFilas();
@@ -521,7 +538,6 @@ function actualizar(){
   else if(!firmado)estado="Falta la firma.";
   $("estado").textContent=enviando?"Enviando…":estado;
   $("enviar").disabled=enviando||estado!=="Todo listo para enviar.";
-  guardarBorrador();
 }
 
 /* ---------- Borrador local (se descarta a los 30 minutos) ---------- */
@@ -556,7 +572,7 @@ function firmaPNG(){const t=document.createElement("canvas");t.width=300;t.heigh
 $("limpiar").onclick=()=>{
   if(!confirmarLimpiar){confirmarLimpiar=true;$("limpiar").textContent="¿Seguro? Toca otra vez para limpiar";setTimeout(()=>{confirmarLimpiar=false;$("limpiar").textContent="Limpiar formulario";},4000);return;}
   confirmarLimpiar=false;$("limpiar").textContent="Limpiar formulario";
-  filas=[];borrarFirma();ls.del("he_borrador");nuevaFila();$("resultado").innerHTML="";
+  filas=[];borrarFirma();$("nomina").value="";$("jefe").value="";nuevaFila();$("resultado").innerHTML="";
 };
 let confirmarLimpiar=false;
 
@@ -601,7 +617,7 @@ $("enviar").onclick=async()=>{
     const r=await apiPost(payload);
     if(r.ok){
       guardarPend(pendientes().filter(x=>x.envioId!==envioId));
-      filas=[];borrarFirma();ls.del("he_borrador");seq=0;nuevaFila();
+      filas=[];borrarFirma();seq=0;$("nomina").value="";$("jefe").value="";nuevaFila();
       mostrarResultado(true,`✅ Envío <b>${esc(r.envio)}</b> guardado correctamente (${r.ids.length} registro(s)). El formulario quedó limpio para un nuevo registro.`);
     }else{
       guardarPend(pendientes().filter(x=>x.envioId!==envioId));
@@ -906,7 +922,7 @@ document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{
 });
 $("hoy").value=ddmmaaaa(hoyStr());
 pintarListas();
-if(!recuperarBorrador())nuevaFila();
+ls.del("he_borrador");nuevaFila();   // el formulario siempre abre limpio
 pintarPend();
 cargarListas();
 window.__test={llenarSiigo,calcular,quincena,festivos};
