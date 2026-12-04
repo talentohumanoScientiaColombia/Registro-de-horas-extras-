@@ -349,12 +349,29 @@ function descargar(blob,nombre){const u=URL.createObjectURL(blob);const a=docume
 /* ---------- Comunicación con el Apps Script ---------- */
 function conTiempo(ms){const c=new AbortController();setTimeout(()=>c.abort(),ms);return c.signal;}
 async function apiGet(params){
-  const r=await fetch(API_URL+"?"+new URLSearchParams(params),{signal:conTiempo(30000)});
-  return r.json();
+  let ultimo;
+  for(let i=1;i<=3;i++){
+    try{const r=await fetch(API_URL+"?"+new URLSearchParams(params),{signal:conTiempo(20000)});return await r.json();}
+    catch(e){ultimo=e;}
+  }
+  throw new Error("Google no respondió después de 3 intentos.");
 }
 async function apiPost(obj){
   const r=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(obj),signal:conTiempo(60000)});
   return r.json();
+}
+// Consultas que solo leen (o que se pueden repetir sin riesgo): si una petición se queda
+// "colgada" en la conexión, se cancela a los 20 s y se reintenta sola hasta 3 veces.
+async function apiLeer(obj,avisar){
+  let ultimo;
+  for(let i=1;i<=3;i++){
+    try{
+      if(i>1&&avisar)avisar(i);
+      const r=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(obj),signal:conTiempo(20000)});
+      return await r.json();
+    }catch(e){ultimo=e;}
+  }
+  throw new Error("Google no respondió después de 3 intentos. Revisa la conexión y vuelve a intentar.");
 }
 
 /* ---------- Conexión ---------- */
@@ -614,7 +631,7 @@ async function entrar(){
   const c=$("clave").value;if(!c)return;
   $("entrar").disabled=true;$("login-msg").innerHTML="";
   try{
-    const r=await apiPost({action:"admin",op:"verificar",clave:c});
+    const r=await apiLeer({action:"admin",op:"verificar",clave:c});
     if(!r.ok)throw new Error(r.error||"No se pudo entrar.");
     CLAVE=c;sessionStorage.setItem("he_clave",c);$("clave").value="";abrirPanel();
   }catch(e){$("login-msg").innerHTML=`<div class="msg error">⛔ ${esc(e.message)}</div>`;}
@@ -658,7 +675,7 @@ async function asignarAtr(descartar){
   let msg;
   try{
     const q=r.quincenas[0];
-    const res=await apiPost({action:"admin",op:"asignarPago",clave:CLAVE,ids,anio:q.anio,cod:q.cod,descartar:!!descartar});
+    const res=await apiLeer({action:"admin",op:"asignarPago",clave:CLAVE,ids,anio:q.anio,cod:q.cod,descartar:!!descartar});
     if(!res.ok)throw new Error(res.error);
     msg=`<div class="msg" style="background:var(--verde-suave);color:var(--verde)">✅ ${descartar?"Marcadas como ya pagadas":"Asignadas a la quincena "+esc(q.cod)+" de "+q.anio}: ${sel.length} registro(s).</div>`;
   }catch(e){msg=`<div class="msg error">⛔ ${esc(e.message||"No se pudo asignar.")}</div>`;}
@@ -672,7 +689,7 @@ async function cargarPeriodo(){
   $("a-rango").innerHTML=`Período: <b>${esc(txt)}</b> (del ${ddmmaaaa(de)} al ${ddmmaaaa(ha)})`;
   $("a-msg").innerHTML='<div class="msg aviso">Cargando registros…</div>';$("admin-panel").classList.add("cargando");
   try{
-    const r=await apiPost({action:"admin",op:"periodo",clave:CLAVE,desde:de,hasta:ha,quincenas});
+    const r=await apiLeer({action:"admin",op:"periodo",clave:CLAVE,desde:de,hasta:ha,quincenas},i=>{if(n===cargaSeq)$("a-msg").innerHTML=`<div class="msg aviso">La conexión está lenta, reintentando (${i} de 3)…</div>`;});
     if(n!==cargaSeq)return;
     if(!r.ok){if(/contraseña/i.test(r.error||"")){$("salir").click();$("login-msg").innerHTML=`<div class="msg error">⛔ ${esc(r.error)}</div>`;return;}throw new Error(r.error);}
     DATA={registros:r.registros||[],firmas:DATA.firmas||{}};ATR=(r.atrasadas||[]).sort((a,b)=>a.fecha.localeCompare(b.fecha));$("a-msg").innerHTML="";
@@ -752,7 +769,7 @@ async function firmaCoord(regs){
   const env=[...new Set(regs.map(g=>g.envioId))];
   const falta=env.filter(e=>!(e in DATA.firmas));
   if(falta.length){
-    try{const r=await apiPost({action:"admin",op:"firmas",clave:CLAVE,envios:falta});if(r.ok){falta.forEach(e=>DATA.firmas[e]=r.firmas[e]||"");}}catch(e){}
+    try{const r=await apiLeer({action:"admin",op:"firmas",clave:CLAVE,envios:falta});if(r.ok){falta.forEach(e=>DATA.firmas[e]=r.firmas[e]||"");}}catch(e){}
   }
   for(const e of env){if(DATA.firmas[e])return DATA.firmas[e];}return "";
 }
@@ -867,7 +884,7 @@ $("siigo-file").onchange=async e=>{
     let marca="";
     try{
       const ids=regsNomina().filter(g=>g.modo==="Pagadas").map(g=>g.id);
-      const m=await apiPost({action:"admin",op:"marcarPagado",clave:CLAVE,ids,etiqueta:`Siigo ${$("a-nomina").value} - ${r.nomPer} ${r.m}-${r.y} (${ddmmaaaa(hoyStr())})`});
+      const m=await apiLeer({action:"admin",op:"marcarPagado",clave:CLAVE,ids,etiqueta:`Siigo ${$("a-nomina").value} - ${r.nomPer} ${r.m}-${r.y} (${ddmmaaaa(hoyStr())})`});
       if(!m.ok)throw new Error(m.error);
       regsNomina().forEach(g=>{if(g.modo==="Pagadas"&&!g.pagado)g.pagado="Siigo";});pintarAdmin();
     }catch(err){marca=` ⚠️ No se pudieron marcar como pagadas (${esc(err.message||"sin respuesta")}); vuelve a llenar el archivo para reintentar.`;}
