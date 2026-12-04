@@ -351,7 +351,7 @@ function conTiempo(ms){const c=new AbortController();setTimeout(()=>c.abort(),ms
 async function apiGet(params){
   let ultimo;
   for(let i=1;i<=3;i++){
-    try{const r=await fetch(API_URL+"?"+new URLSearchParams(params),{signal:conTiempo(20000)});return await r.json();}
+    try{const r=await fetch(API_URL+"?"+new URLSearchParams(params),{signal:conTiempo(ESPERAS[i-1])});return await r.json();}
     catch(e){ultimo=e;}
   }
   throw new Error("Google no respondió después de 3 intentos.");
@@ -361,13 +361,14 @@ async function apiPost(obj){
   return r.json();
 }
 // Consultas que solo leen (o que se pueden repetir sin riesgo): si una petición se queda
-// "colgada" en la conexión, se cancela a los 20 s y se reintenta sola hasta 3 veces.
+// "colgada" en la conexión, se cancela y se reintenta sola (esperas de 8, 15 y 30 s).
+const ESPERAS=[8000,15000,30000];
 async function apiLeer(obj,avisar){
   let ultimo;
   for(let i=1;i<=3;i++){
     try{
       if(i>1&&avisar)avisar(i);
-      const r=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(obj),signal:conTiempo(20000)});
+      const r=await fetch(API_URL,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify(obj),signal:conTiempo(ESPERAS[i-1])});
       return await r.json();
     }catch(e){ultimo=e;}
   }
@@ -637,6 +638,8 @@ async function entrar(){
   }catch(e){$("login-msg").innerHTML=`<div class="msg error">⛔ ${esc(e.message)}</div>`;}
   finally{$("entrar").disabled=false;}
 }
+// Al abrir la pestaña de administrador se "despierta" Google mientras escribes la contraseña
+function despertar(){try{fetch(API_URL+"?action=ping",{signal:conTiempo(30000)}).catch(()=>{});}catch(e){}}
 $("entrar").onclick=entrar;
 $("clave").addEventListener("keydown",e=>{if(e.key==="Enter")entrar();});
 $("salir").onclick=()=>{CLAVE="";sessionStorage.removeItem("he_clave");DATA={registros:[],firmas:{}};$("admin-panel").classList.add("oculto");$("admin-login").classList.remove("oculto");};
@@ -662,11 +665,13 @@ function pintarAtrasadas(){
   pintarBotonesAtr();
 }
 function atrSel(){return [...document.querySelectorAll(".atr-chk:checked")].map(c=>ATR[+c.dataset.i]);}
+// Quincena a la que se asignan las horas atrasadas: la escogida arriba; con "Mes completo", la 2.ª del mes
+function quincenaPago(){const r=rango();return r.p==="mes"?{anio:r.y,cod:`${r.m}-2`}:r.quincenas[0];}
 function pintarBotonesAtr(){
-  const r=rango(),n=atrSel().length,una=r.p!=="mes";
-  $("atr-asig").disabled=!n||!una;$("atr-desc").disabled=!n;
-  $("atr-asig").textContent=una?`Pagar en la quincena ${r.quincenas[0].cod} (${r.y})`:"Pagar en la quincena escogida";
-  $("atr-nota").textContent=!ATR.length?"":(!una?"Para asignar, arriba escoge \"Primera quincena\" o \"Segunda quincena\" (no \"Mes completo\").":`${n} seleccionada(s).`);
+  const r=rango(),n=atrSel().length,q=quincenaPago();
+  $("atr-asig").disabled=!n;$("atr-desc").disabled=!n;
+  $("atr-asig").textContent=r.p==="mes"?`Pagar en este mes (quincena ${q.cod})`:`Pagar en la quincena ${q.cod} (${q.anio})`;
+  $("atr-nota").textContent=!ATR.length?"":(n?`${n} seleccionada(s).`:"Marca las horas que vas a pagar.");
 }
 async function asignarAtr(descartar){
   const sel=atrSel();if(!sel.length)return;const r=rango();
@@ -674,7 +679,7 @@ async function asignarAtr(descartar){
   $("atr-asig").disabled=$("atr-desc").disabled=true;
   let msg;
   try{
-    const q=r.quincenas[0];
+    const q=quincenaPago();
     const res=await apiLeer({action:"admin",op:"asignarPago",clave:CLAVE,ids,anio:q.anio,cod:q.cod,descartar:!!descartar});
     if(!res.ok)throw new Error(res.error);
     msg=`<div class="msg" style="background:var(--verde-suave);color:var(--verde)">✅ ${descartar?"Marcadas como ya pagadas":"Asignadas a la quincena "+esc(q.cod)+" de "+q.anio}: ${sel.length} registro(s).</div>`;
@@ -897,7 +902,7 @@ $("siigo-file").onchange=async e=>{
 document.querySelectorAll(".tab").forEach(t=>t.onclick=()=>{
   document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("on",x===t));
   $("tab-form").classList.toggle("oculto",t.dataset.tab!=="form");$("tab-admin").classList.toggle("oculto",t.dataset.tab!=="admin");
-  if(t.dataset.tab==="admin"){if(CLAVE&&$("admin-panel").classList.contains("oculto"))abrirPanel();}else ajustarCanvas();
+  if(t.dataset.tab==="admin"){if(CLAVE&&$("admin-panel").classList.contains("oculto"))abrirPanel();else if(!CLAVE)despertar();}else ajustarCanvas();
 });
 $("hoy").value=ddmmaaaa(hoyStr());
 pintarListas();
