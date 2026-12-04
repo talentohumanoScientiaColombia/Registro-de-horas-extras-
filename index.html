@@ -159,7 +159,7 @@
 
   <div class="card">
     <h2>2. Horas extras por empleado</h2>
-    <p class="nota" style="margin-top:-6px">Escribe <b>desde qué hora empezó la hora extra</b> y <b>hasta qué hora fue</b>. El formulario la reparte sola entre diurna y nocturna, y entre día normal y domingo o festivo. Solo se pueden escoger horas en punto o y media (:00 / :30).</p>
+    <p class="nota" style="margin-top:-6px">Escribe <b>desde qué hora empezó la hora extra</b> y <b>hasta qué hora fue</b>, con minutos si hace falta. Solo se reconocen <b>bloques completos de 30 minutos contados desde la hora de inicio</b>: si empezó a las 2:45 p. m. y terminó a las 4:20 p. m., se reconocen 1 h 30 min (hasta las 4:15 p. m.). El formulario reparte solo las horas entre diurna y nocturna, y entre día normal y domingo o festivo.</p>
     <div id="filas"></div>
     <button class="btn sec" id="agregar" type="button">+ Agregar empleado</button>
   </div>
@@ -293,16 +293,32 @@ function esDomFest(d){return d.getDay()===0 || festivos(d.getFullYear()).has(cla
 
 /* ---------- Cálculo (el Apps Script vuelve a calcular igual) ---------- */
 function parseFecha(s){const [y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d);}
+// Solo se reconocen bloques completos de 30 minutos contados desde la hora de inicio.
 function calcular(fecha, desde, hasta, tipo){
-  const r={"10":0,"11":0,"07":0,"12":0,"08":0}, base=parseFecha(fecha);
+  const min={"10":0,"11":0,"07":0,"12":0,"08":0}, base=parseFecha(fecha);
   const [h1,m1]=desde.split(":").map(Number), [h2,m2]=hasta.split(":").map(Number);
-  let ini=h1*60+m1, fin=h2*60+m2; const sigDia = fin<=ini; if(sigDia) fin+=1440;
-  for(let t=ini;t<fin;t+=30){
-    const momento=new Date(base.getFullYear(),base.getMonth(),base.getDate(),0,t);
-    const h=momento.getHours(), noche=(h>=INICIO_NOCHE||h<FIN_NOCHE), df=esDomFest(momento);
-    r[tipo==="Festivo"?"08":(df?(noche?"12":"07"):(noche?"11":"10"))]+=0.5;
+  const ini=h1*60+m1; let finReal=h2*60+m2; const sigDia=finReal<=ini; if(sigDia) finReal+=1440;
+  const bloques=Math.floor((finReal-ini)/30), fin=ini+bloques*30;
+  // Cada bloque de 30 minutos va completo al concepto donde cae la mayor parte del tiempo;
+  // si queda mitad y mitad, va al de mayor recargo (12, 07, 11, 10).
+  const PRIORIDAD=["12","07","11","10"];
+  for(let b0=ini;b0<fin;b0+=30){
+    let k;
+    if(tipo==="Festivo")k="08";
+    else{
+      const c={"10":0,"11":0,"07":0,"12":0};
+      for(let t=b0;t<b0+30;t++){
+        const momento=new Date(base.getFullYear(),base.getMonth(),base.getDate(),0,t);
+        const h=momento.getHours(), noche=(h>=INICIO_NOCHE||h<FIN_NOCHE), df=esDomFest(momento);
+        c[df?(noche?"12":"07"):(noche?"11":"10")]++;
+      }
+      k=PRIORIDAD.reduce((best,x)=>c[x]>c[best]?x:best,PRIORIDAD[0]);
+    }
+    min[k]+=30;
   }
-  return {horas:r,total:(fin-ini)/60,sigDia,ini,fin};
+  const r={};Object.keys(min).forEach(k=>r[k]=min[k]/60);
+  const hf=fin%1440, hastaRec=String(Math.floor(hf/60)).padStart(2,"0")+":"+String(hf%60).padStart(2,"0");
+  return {horas:r,total:bloques/2,bloques,sigDia,ini,fin,finReal,sobra:finReal-fin,hastaRec};
 }
 // Quincena con cortes: 26 del mes anterior al 15 = quincena 1; 16 al 25 = quincena 2
 function quincena(f){const [y,m,d]=f.split("-").map(Number);if(d>=26){const n=new Date(y,m,1);return{anio:n.getFullYear(),cod:`${n.getMonth()+1}-1`};}return{anio:y,cod:`${m}-${d<=15?1:2}`};}
@@ -310,10 +326,9 @@ function quincena(f){const [y,m,d]=f.split("-").map(Number);if(d>=26){const n=ne
 /* ---------- Utilidades ---------- */
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
-const HORAS=[];for(let h=0;h<24;h++)for(const m of[0,30]){const v=String(h).padStart(2,"0")+":"+String(m).padStart(2,"0");const h12=((h+11)%12)+1;HORAS.push({v,t:h12+":"+String(m).padStart(2,"0")+(h<12?" a. m.":" p. m.")});}
-const txtHora=v=>(HORAS.find(h=>h.v===v)||{t:v}).t;
-const opcHoras='<option value="">—</option>'+HORAS.map(o=>`<option value="${o.v}">${o.t}</option>`).join("");
-const fmt=n=>(+n).toLocaleString("es-CO",{minimumFractionDigits:n%1?1:0,maximumFractionDigits:1});
+const txtHora=v=>{const m=/^(\d{1,2}):(\d{2})$/.exec(v||"");if(!m)return v||"";const h=+m[1];return ((h+11)%12+1)+":"+m[2]+(h<12?" a. m.":" p. m.");};
+const fmt=n=>(+n).toLocaleString("es-CO",{minimumFractionDigits:0,maximumFractionDigits:1});
+const dur=m=>{const h=Math.floor(m/60),mm=m%60;return (h?h+" h":"")+(h&&mm?" ":"")+(mm?mm+" min":"");};
 const ddmmaaaa=s=>{if(!s)return"";const [y,m,d]=s.split("-");return `${d}/${m}/${y}`;};
 const hoyStr=()=>clave(new Date());
 const ls={get(k,d){try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v));}catch(e){}},del(k){try{localStorage.removeItem(k);}catch(e){}}};
@@ -337,14 +352,14 @@ function verConexion(){$("offline").classList.toggle("oculto",navigator.onLine);
 addEventListener("online",verConexion);addEventListener("offline",verConexion);verConexion();
 
 /* ---------- Listas (empleados, coordinadores, nóminas) ---------- */
-let LISTAS=ls.get("he_listas",{empleados:[],coordinadores:[],nominas:[]});
+let LISTAS=ls.get("he_listas",{empleados:[],coordinadores:[],nominas:[],nominasSiigo:[]});
 function pintarListas(){
   const nSel=$("nomina").value, jSel=$("jefe").value;
   $("nomina").innerHTML='<option value="">— Selecciona —</option>'+LISTAS.nominas.map(n=>`<option>${esc(n)}</option>`).join("");
   $("jefe").innerHTML='<option value="">— Selecciona —</option>'+LISTAS.coordinadores.map(n=>`<option>${esc(n)}</option>`).join("");
   if(nSel)$("nomina").value=nSel; if(jSel)$("jefe").value=jSel;
   const aN=$("a-nomina").value;
-  $("a-nomina").innerHTML=LISTAS.nominas.map(n=>`<option>${esc(n)}</option>`).join("");
+  $("a-nomina").innerHTML=(LISTAS.nominasSiigo&&LISTAS.nominasSiigo.length?LISTAS.nominasSiigo:LISTAS.nominas).map(n=>`<option>${esc(n)}</option>`).join("");
   if(aN)$("a-nomina").value=aN;
 }
 async function cargarListas(){
@@ -352,7 +367,7 @@ async function cargarListas(){
     if(API_URL.startsWith("PEGAR"))throw new Error("Falta configurar la URL del Apps Script en el index.html.");
     const d=await apiGet({action:"listas"});
     if(d.estado!=="listas")throw new Error(d.error||"Respuesta inesperada.");
-    LISTAS={empleados:d.empleados||[],coordinadores:d.coordinadores||[],nominas:d.nominas||[]};
+    LISTAS={empleados:d.empleados||[],coordinadores:d.coordinadores||[],nominas:d.nominas||[],nominasSiigo:d.nominasSiigo||d.nominas||[]};
     ls.set("he_listas",LISTAS);
     $("aviso-listas").classList.add("oculto");
   }catch(e){
@@ -380,8 +395,8 @@ function pintarFilas(){
       <div class="fila-top">
         <div class="f-emp"><label>Empleado * (escribe el nombre)</label><input list="lista-emp" data-k="emp" value="${esc(f.emp)}" placeholder="Buscar por nombre…" autocomplete="off"></div>
         <div><label>Fecha de la hora extra *</label><input type="date" data-k="fecha" value="${esc(f.fecha)}" max="${hoy}"></div>
-        <div><label>Desde *</label><select data-k="desde">${opcHoras}</select></div>
-        <div><label>Hasta *</label><select data-k="hasta">${opcHoras}</select></div>
+        <div><label>Desde *</label><input type="time" step="60" data-k="desde" value="${esc(f.desde)}"></div>
+        <div><label>Hasta *</label><input type="time" step="60" data-k="hasta" value="${esc(f.hasta)}"></div>
         <div class="acciones">
           <button class="ico" type="button" data-acc="dup" title="Copiar esta fila para otro empleado">⧉</button>
           <button class="ico" type="button" data-acc="del" title="Eliminar fila">🗑</button>
@@ -398,7 +413,6 @@ function pintarFilas(){
       <div class="calc" id="calc-${f.id}"></div>
       <div id="msg-${f.id}"></div>
     </div>`).join("");
-  filas.forEach(f=>{const el=document.querySelector(`[data-id="${f.id}"]`);el.querySelector('[data-k="desde"]').value=f.desde;el.querySelector('[data-k="hasta"]').value=f.hasta;});
   actualizar();
 }
 const filaDe=el=>filas.find(f=>f.id===+el.closest(".fila").dataset.id);
@@ -431,6 +445,10 @@ function validar(){
       if(f.desde===f.hasta) r.err.push("La hora de inicio y la de fin son iguales.");
       else{
         r.calc=calcular(f.fecha,f.desde,f.hasta,esFestivo(f.fecha)?f.tipo:"");
+        if(r.calc.bloques<1){r.err.push(`No alcanza a completar 30 minutos (${r.calc.finReal-r.calc.ini} min). No se puede registrar.`);r.calc=null;}
+        else if(r.calc.sobra>0) r.avi.push(`Se reconocen ${dur(r.calc.bloques*30)} (hasta las ${txtHora(r.calc.hastaRec)}); los ${r.calc.sobra} minutos restantes no completan media hora.`);
+      }
+      if(r.calc){
         if(f.tipo!=="Festivo"&&r.calc.total>8) r.err.push("Más de 8 horas extra en un solo registro: revisa las horas.");
         if(f.tipo==="Festivo"&&r.calc.total>12) r.err.push("Más de 12 horas en un solo registro: revisa las horas.");
         if((new Date()-parseFecha(f.fecha))/864e5>45) r.avi.push("Esta fecha tiene más de 45 días.");
@@ -457,7 +475,7 @@ function actualizar(){
       const cls=f.modo==="Compensadas"?"chip comp":"chip";
       const chips=ORDEN.filter(k=>r.calc.horas[k]>0).map(k=>`<span class="${cls}"><b>${k}</b> ${CONCEPTOS[k].corto}: <b>${fmt(r.calc.horas[k])} h</b></span>`).join("");
       const d=parseFecha(f.fecha); const tag=esDomFest(d)?(d.getDay()===0?" · domingo":" · festivo"):"";
-      c.innerHTML=chips+`<span class="nota">Total: <b>${fmt(r.calc.total)} h</b>${r.calc.sigDia?" · termina al día siguiente":""}${tag}${f.modo?" · "+f.modo.toLowerCase():""}</span>`;
+      c.innerHTML=chips+`<span class="nota">Total reconocido: <b>${fmt(r.calc.total)} h</b> (hasta ${txtHora(r.calc.hastaRec)})${r.calc.sigDia?" · termina al día siguiente":""}${tag}${f.modo?" · "+f.modo.toLowerCase():""}</span>`;
     } else c.innerHTML='<span class="nota">Completa fecha, desde y hasta para ver el cálculo.</span>';
     m.innerHTML=r.err.map(x=>`<div class="msg error">⛔ ${esc(x)}</div>`).join("")+r.avi.map(x=>`<div class="msg aviso">⚠️ ${esc(x)}</div>`).join("");
   });
@@ -613,23 +631,24 @@ async function cargarPeriodo(){
   pintarAdmin();
 }
 ["a-mes","a-per"].forEach(id=>$(id).onchange=cargarPeriodo);
-$("a-nomina").onchange=pintarAdmin;
+// Nóminas divididas por quincena: al escoger "… Q1" o "… Q2" se ajusta el período solo
+$("a-nomina").onchange=()=>{const n=$("a-nomina").value;const q=/ Q([12])$/.exec(n);if(q&&$("a-per").value!=="q"+q[1]){$("a-per").value="q"+q[1];cargarPeriodo();}else pintarAdmin();};
 
 const ordenReg=(a,b)=>a.fecha.localeCompare(b.fecha)||a.desde.localeCompare(b.desde)||a.nombre.localeCompare(b.nombre)||ORDEN.indexOf(a.concepto)-ORDEN.indexOf(b.concepto);
 function regsNomina(){const n=$("a-nomina").value;return DATA.registros.filter(g=>g.nomina===n).sort(ordenReg);}
 function filasSiigo(){
   const grupos={};
-  regsNomina().filter(g=>g.modo==="Pagadas").forEach(g=>{const k=g.contrato+"|"+g.concepto;const x=grupos[k]=grupos[k]||{contrato:g.contrato,cedula:g.cedula,nombre:g.nombre,concepto:g.concepto,horas:0,ini:g.fecha,fin:g.fecha};x.horas+=g.horas;if(g.fecha<x.ini)x.ini=g.fecha;if(g.fecha>x.fin)x.fin=g.fecha;});
+  regsNomina().filter(g=>g.modo==="Pagadas").forEach(g=>{const k=g.contrato+"|"+g.concepto;const x=grupos[k]=grupos[k]||{contrato:g.contrato,cedula:g.cedula,nombre:g.nombre,concepto:g.concepto,horas:0,ini:g.fecha,fin:g.fecha};x.horas=Math.round((x.horas+g.horas)*100)/100;if(g.fecha<x.ini)x.ini=g.fecha;if(g.fecha>x.fin)x.fin=g.fecha;});
   return Object.values(grupos).sort((a,b)=>a.nombre.localeCompare(b.nombre)||ORDEN.indexOf(a.concepto)-ORDEN.indexOf(b.concepto));
 }
 function pintarAdmin(){
   const sel=regsNomina();
   $("diario").innerHTML=sel.length?`<table><tr><th>Año</th><th>Quincena</th><th>Envío</th><th>Fecha</th><th>Empleado</th><th>Desde</th><th>Hasta</th><th>Concepto</th><th>Horas</th><th>Pagadas / compensadas</th><th>Fecha compensación</th><th>OP - NR</th><th>Actividad</th><th>Registró</th></tr>`+
-    sel.map(g=>`<tr><td>${esc(g.anio)}</td><td><b>${esc(g.quincena)}</b></td><td>${esc(g.envio)}</td><td>${ddmmaaaa(g.fecha)}</td><td class="izq">${esc(g.nombre)}</td><td>${txtHora(g.desde)}</td><td>${txtHora(g.hasta)}</td><td>${esc(g.concepto)} · ${esc((CONCEPTOS[g.concepto]||{}).corto||"")}</td><td>${fmt(g.horas)}</td><td>${esc(g.modo)}</td><td>${ddmmaaaa(g.fcomp)||"–"}</td><td>${esc(g.op)}</td><td class="izq">${esc(g.actividad)}</td><td class="izq">${esc(g.coordinador)}</td></tr>`).join("")+"</table>"
+    sel.map(g=>`<tr><td>${esc(g.anio)}</td><td><b>${esc(g.quincena)}</b></td><td>${esc(g.envio)}</td><td>${ddmmaaaa(g.fecha)}</td><td class="izq">${esc(g.nombre)}</td><td>${txtHora(g.desde)}</td><td>${txtHora(g.hastaRec||g.hasta)}${g.hastaRec&&g.hastaRec!==g.hasta?`<br><span class="nota">(salió ${txtHora(g.hasta)})</span>`:""}</td><td>${esc(g.concepto)} · ${esc((CONCEPTOS[g.concepto]||{}).corto||"")}</td><td>${fmt(g.horas)}</td><td>${esc(g.modo)}</td><td>${ddmmaaaa(g.fcomp)||"–"}</td><td>${esc(g.op)}</td><td class="izq">${esc(g.actividad)}</td><td class="izq">${esc(g.coordinador)}</td></tr>`).join("")+"</table>"
     :'<div class="vacio">No hay registros para esa nómina en ese período.</div>';
   const fs=filasSiigo();
   $("siigo").innerHTML=fs.length?`<table><tr><th>A<br>#Contrato</th><th>B<br>Identificación</th><th>C<br>Nombre</th><th>D<br>Novedad</th><th>F<br>Cantidad</th><th>G<br>Fecha inicio</th><th>H<br>Fecha fin</th><th>I<br>Días no háb.</th></tr>`+
-    fs.map(x=>`<tr><td>${esc(x.contrato)}</td><td>${esc(x.cedula)}</td><td class="izq">${esc(x.nombre)}</td><td class="izq">${esc(CONCEPTOS[x.concepto].siigo)}</td><td><b>${String(x.horas)}</b></td><td>${ddmmaaaa(x.ini)}</td><td>${ddmmaaaa(x.fin)}</td><td>0</td></tr>`).join("")+"</table>"
+    fs.map(x=>`<tr><td>${esc(x.contrato)}</td><td>${esc(x.cedula)}</td><td class="izq">${esc(x.nombre)}</td><td class="izq">${esc(CONCEPTOS[x.concepto].siigo)}</td><td><b>${String(Math.round(x.horas*100)/100)}</b></td><td>${ddmmaaaa(x.ini)}</td><td>${ddmmaaaa(x.fin)}</td><td>0</td></tr>`).join("")+"</table>"
     :'<div class="vacio">No hay horas pagadas de esta nómina en el período.</div>';
   const coords=[...new Set(DATA.registros.map(g=>g.coordinador))].sort();
   const prev=$("a-coord").value;
@@ -693,7 +712,7 @@ $("pdf-dia").onclick=()=>{
   doc.autoTable(Object.assign({},estPdf,{startY:48,
     head:[[{content:"QUIN-\nCENA",rowSpan:2},{content:"FECHA",rowSpan:2},{content:"HORA",colSpan:2},{content:"NOMBRE DEL FUNCIONARIO",rowSpan:2},{content:"HORAS A LIQUIDAR POR TALENTO HUMANO",colSpan:5},{content:"TOTAL H.E.\nPARA PAGO",rowSpan:2},{content:"TOTAL H.E. PARA\nCOMPENSACIÓN",rowSpan:2},{content:"FECHA DE\nCOMPENSACIÓN",rowSpan:2},{content:"(OP - NR)",rowSpan:2},{content:"ACTIVIDAD QUE SE ENCONTRABA\nREALIZANDO",rowSpan:2}],
       ["INICIO","FIN",...ORDEN.map(k=>CONCEPTOS[k].pdf)]],
-    body:rows.map(x=>[quincena(x.fecha).cod,ddmmaaaa(x.fecha),txtHora(x.desde),txtHora(x.hasta),x.nombre,...ORDEN.map(c=>vv(x[c])),x.modo==="Pagadas"?fmt(x.tot):"",x.modo==="Compensadas"?fmt(x.tot):"",ddmmaaaa(x.fcomp),x.op,x.actividad]),
+    body:rows.map(x=>[quincena(x.fecha).cod,ddmmaaaa(x.fecha),txtHora(x.desde),txtHora(x.hastaRec||x.hasta),x.nombre,...ORDEN.map(c=>vv(x[c])),x.modo==="Pagadas"?fmt(x.tot):"",x.modo==="Compensadas"?fmt(x.tot):"",ddmmaaaa(x.fcomp),x.op,x.actividad]),
     foot:[[{content:"TOTAL",colSpan:5},...ORDEN.map(c=>vv(T[c])),vv(T.pag),vv(T.com),{content:"",colSpan:3,styles:{fillColor:[200,200,200]}}]],
     showFoot:"lastPage",
     columnStyles:{0:{cellWidth:11,fontStyle:"bold"},1:{cellWidth:16},2:{cellWidth:15},3:{cellWidth:15},4:{cellWidth:40,halign:"left"},5:{cellWidth:11},6:{cellWidth:11},7:{cellWidth:11},8:{cellWidth:11},9:{cellWidth:11},10:{cellWidth:16},11:{cellWidth:22},12:{cellWidth:21},13:{cellWidth:16},14:{halign:"left"}}
@@ -772,7 +791,7 @@ async function llenarSiigo(buf,filasS,Zip,DP,XS){
   }
   // resumen de la fila 3 (Excel lo recalcula al abrir; aquí se deja el valor correcto por si acaso)
   const r3=filasXml[3];
-  if(r3){const tot=filasS.reduce((s,x)=>s+x.horas,0);const e3=celda(r3,"E",false);if(e3)cache(e3,`${filasS.length} novedad(es), con un total de ${tot} HORAS`);}
+  if(r3){const tot=Math.round(filasS.reduce((s,x)=>s+x.horas,0)*100)/100;const e3=celda(r3,"E",false);if(e3)cache(e3,`${filasS.length} novedad(es), con un total de ${tot} HORAS`);}
   zip.file(ruta,new XS().serializeToString(doc));
   zip.file("xl/workbook.xml",wb.replace(/<calcPr\b([^>]*?)\/>/,(m0,a)=>/fullCalcOnLoad/.test(a)?m0:`<calcPr${a} fullCalcOnLoad="1"/>`));
   return zip;
