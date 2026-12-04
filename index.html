@@ -231,6 +231,16 @@
       <p class="nota" style="margin-bottom:0">Sale en hoja horizontal con el encabezado del formato TH.HE.RE.001 y trae todas las horas que registró ese coordinador en el período, de cualquier nómina.</p>
     </div>
 
+    <div class="card" id="atr-card">
+      <h2>Pago atrasado</h2>
+      <p class="nota" style="margin-top:-6px">Horas <b>pagadas</b> con <b>fecha anterior a este período</b> que todavía <b>no han salido en ningún archivo de Siigo</b>. Márcalas y asígnalas a la quincena escogida arriba: saldrán en su archivo de Siigo y en el PDF de esa quincena. Cada vez que llenas un archivo de Siigo, las horas que salen en él quedan marcadas como pagadas y ya no aparecen aquí. Si alguna ya se pagó por fuera del sistema, márcala y toca "Ya se pagó".</p>
+      <div class="scroll"><div id="atr"></div></div>
+      <div class="barra" style="margin-top:10px">
+        <span class="nota" id="atr-nota"></span>
+        <span style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn sec mini" id="atr-desc" type="button">Ya se pagó</button><button class="btn pri mini" id="atr-asig" type="button">Pagar en la quincena escogida</button></span>
+      </div>
+    </div>
+
     <div class="card">
       <h2>Archivo para Siigo</h2>
       <p class="nota" style="margin-top:-6px">Solo van las horas <b>pagadas</b> de la nómina escogida, una fila por empleado y concepto con el total del período. Selecciona el archivo de Siigo <b>de esa nómina</b>: el formulario lo llena y descarga una copia lista para subir. Tu archivo original no se modifica.</p>
@@ -597,7 +607,8 @@ function rango(){
   const de=p==="q2"?`${y}-${mm}-16`:ant, ha=`${y}-${mm}-${p==="q1"?"15":"25"}`;
   const nombreMes=new Date(y,m-1,1).toLocaleDateString("es-CO",{month:"long",year:"numeric"});
   const nomPer={q1:"Primera quincena",q2:"Segunda quincena",mes:"Mes completo"}[p];
-  return {de,ha,y,m,nomPer,txt:nomPer+" de "+nombreMes};
+  const quincenas=p==="q1"?[{anio:y,cod:`${m}-1`}]:p==="q2"?[{anio:y,cod:`${m}-2`}]:[{anio:y,cod:`${m}-1`},{anio:y,cod:`${m}-2`}];
+  return {de,ha,y,m,p,nomPer,quincenas,txt:nomPer+" de "+nombreMes};
 }
 async function entrar(){
   const c=$("clave").value;if(!c)return;
@@ -617,18 +628,58 @@ function abrirPanel(){
   if(!$("a-mes").value)$("a-mes").value=hoyStr().slice(0,7);
   pintarListas();cargarPeriodo();
 }
+/* ---------- Pago atrasado ---------- */
+let ATR=[];
+async function cargarAtrasadas(){
+  $("atr").innerHTML='<div class="vacio">Buscando horas pendientes de pago…</div>';
+  try{const r=await apiPost({action:"admin",op:"atrasadas",clave:CLAVE,desde:rango().de});if(!r.ok)throw new Error(r.error);ATR=(r.atrasadas||[]).sort((a,b)=>a.fecha.localeCompare(b.fecha));}
+  catch(e){ATR=[];$("atr").innerHTML=`<div class="msg error">⛔ No se pudo consultar: ${esc(e.message||"sin respuesta")}</div>`;pintarBotonesAtr();return;}
+  pintarAtrasadas();
+}
+function pintarAtrasadas(){
+  $("atr").innerHTML=ATR.length?`<table><tr><th><input type="checkbox" id="atr-todos" style="width:auto"></th><th>Fecha</th><th>Quincena original</th><th>Empleado</th><th>Nómina</th><th>Horas</th><th>Coordinador</th><th>Envío</th></tr>`+
+    ATR.map((a,i)=>`<tr><td><input type="checkbox" class="atr-chk" data-i="${i}" style="width:auto"></td><td>${ddmmaaaa(a.fecha)}</td><td>${esc(a.quincena)} (${esc(a.anio)})</td><td class="izq">${esc(a.nombre)}</td><td>${esc(a.nomina)}</td><td>${fmt(a.horas)}</td><td class="izq">${esc(a.coordinador)}</td><td>${esc(a.envio)}</td></tr>`).join("")+"</table>"
+    :'<div class="vacio">No hay horas pendientes de pago con fecha anterior a este período.</div>';
+  const todos=$("atr-todos");if(todos)todos.onchange=()=>{document.querySelectorAll(".atr-chk").forEach(c=>c.checked=todos.checked);pintarBotonesAtr();};
+  document.querySelectorAll(".atr-chk").forEach(c=>c.onchange=pintarBotonesAtr);
+  pintarBotonesAtr();
+}
+function atrSel(){return [...document.querySelectorAll(".atr-chk:checked")].map(c=>ATR[+c.dataset.i]);}
+function pintarBotonesAtr(){
+  const r=rango(),n=atrSel().length,una=r.p!=="mes";
+  $("atr-asig").disabled=!n||!una;$("atr-desc").disabled=!n;
+  $("atr-asig").textContent=una?`Pagar en la quincena ${r.quincenas[0].cod} (${r.y})`:"Pagar en la quincena escogida";
+  $("atr-nota").textContent=!ATR.length?"":(!una?"Para asignar, arriba escoge \"Primera quincena\" o \"Segunda quincena\" (no \"Mes completo\").":`${n} seleccionada(s).`);
+}
+async function asignarAtr(descartar){
+  const sel=atrSel();if(!sel.length)return;const r=rango();
+  const ids=sel.flatMap(a=>a.ids);
+  $("atr-asig").disabled=$("atr-desc").disabled=true;
+  let msg;
+  try{
+    const q=r.quincenas[0];
+    const res=await apiPost({action:"admin",op:"asignarPago",clave:CLAVE,ids,anio:q.anio,cod:q.cod,descartar:!!descartar});
+    if(!res.ok)throw new Error(res.error);
+    msg=`<div class="msg" style="background:var(--verde-suave);color:var(--verde)">✅ ${descartar?"Marcadas como ya pagadas":"Asignadas a la quincena "+esc(q.cod)+" de "+q.anio}: ${sel.length} registro(s).</div>`;
+  }catch(e){msg=`<div class="msg error">⛔ ${esc(e.message||"No se pudo asignar.")}</div>`;}
+  await cargarPeriodo();
+  $("a-msg").innerHTML=msg;
+}
+$("atr-asig").onclick=()=>asignarAtr(false);
+$("atr-desc").onclick=()=>asignarAtr(true);
 async function cargarPeriodo(){
-  const {de,ha,txt}=rango();const n=++cargaSeq;
+  const {de,ha,txt,quincenas}=rango();const n=++cargaSeq;
   $("a-rango").innerHTML=`Período: <b>${esc(txt)}</b> (del ${ddmmaaaa(de)} al ${ddmmaaaa(ha)})`;
   $("a-msg").innerHTML='<div class="msg aviso">Cargando registros…</div>';$("admin-panel").classList.add("cargando");
   try{
-    const r=await apiPost({action:"admin",op:"periodo",clave:CLAVE,desde:de,hasta:ha});
+    const r=await apiPost({action:"admin",op:"periodo",clave:CLAVE,desde:de,hasta:ha,quincenas});
     if(n!==cargaSeq)return;
     if(!r.ok){if(/contraseña/i.test(r.error||"")){$("salir").click();$("login-msg").innerHTML=`<div class="msg error">⛔ ${esc(r.error)}</div>`;return;}throw new Error(r.error);}
     DATA={registros:r.registros||[],firmas:r.firmas||{}};$("a-msg").innerHTML="";
   }catch(e){if(n!==cargaSeq)return;DATA={registros:[],firmas:{}};$("a-msg").innerHTML=`<div class="msg error">⛔ No se pudieron cargar los registros: ${esc(e.message||"sin respuesta")}</div>`;}
   finally{if(n===cargaSeq)$("admin-panel").classList.remove("cargando");}
-  pintarAdmin();
+  pintarAdmin();pintarBotonesAtr();
+  if(n===cargaSeq)cargarAtrasadas();
 }
 ["a-mes","a-per"].forEach(id=>$(id).onchange=cargarPeriodo);
 // Nóminas divididas por quincena: al escoger "… Q1" o "… Q2" se ajusta el período solo
@@ -638,13 +689,13 @@ const ordenReg=(a,b)=>a.fecha.localeCompare(b.fecha)||a.desde.localeCompare(b.de
 function regsNomina(){const n=$("a-nomina").value;return DATA.registros.filter(g=>g.nomina===n).sort(ordenReg);}
 function filasSiigo(){
   const grupos={};
-  regsNomina().filter(g=>g.modo==="Pagadas").forEach(g=>{const k=g.contrato+"|"+g.concepto;const x=grupos[k]=grupos[k]||{contrato:g.contrato,cedula:g.cedula,nombre:g.nombre,concepto:g.concepto,horas:0,ini:g.fecha,fin:g.fecha};x.horas=Math.round((x.horas+g.horas)*100)/100;if(g.fecha<x.ini)x.ini=g.fecha;if(g.fecha>x.fin)x.fin=g.fecha;});
+  regsNomina().filter(g=>g.modo==="Pagadas").forEach(g=>{const atr=g.pagoQ&&g.pagoQ!==g.quincena;const k=g.contrato+"|"+g.concepto+(atr?"|A|"+g.fecha:"");const x=grupos[k]=grupos[k]||{contrato:g.contrato,cedula:g.cedula,nombre:g.nombre,concepto:g.concepto,horas:0,ini:g.fecha,fin:g.fecha};x.horas=Math.round((x.horas+g.horas)*100)/100;if(g.fecha<x.ini)x.ini=g.fecha;if(g.fecha>x.fin)x.fin=g.fecha;});
   return Object.values(grupos).sort((a,b)=>a.nombre.localeCompare(b.nombre)||ORDEN.indexOf(a.concepto)-ORDEN.indexOf(b.concepto));
 }
 function pintarAdmin(){
   const sel=regsNomina();
-  $("diario").innerHTML=sel.length?`<table><tr><th>Año</th><th>Quincena</th><th>Envío</th><th>Fecha</th><th>Empleado</th><th>Desde</th><th>Hasta</th><th>Concepto</th><th>Horas</th><th>Pagadas / compensadas</th><th>Fecha compensación</th><th>OP - NR</th><th>Actividad</th><th>Registró</th></tr>`+
-    sel.map(g=>`<tr><td>${esc(g.anio)}</td><td><b>${esc(g.quincena)}</b></td><td>${esc(g.envio)}</td><td>${ddmmaaaa(g.fecha)}</td><td class="izq">${esc(g.nombre)}</td><td>${txtHora(g.desde)}</td><td>${txtHora(g.hastaRec||g.hasta)}${g.hastaRec&&g.hastaRec!==g.hasta?`<br><span class="nota">(salió ${txtHora(g.hasta)})</span>`:""}</td><td>${esc(g.concepto)} · ${esc((CONCEPTOS[g.concepto]||{}).corto||"")}</td><td>${fmt(g.horas)}</td><td>${esc(g.modo)}</td><td>${ddmmaaaa(g.fcomp)||"–"}</td><td>${esc(g.op)}</td><td class="izq">${esc(g.actividad)}</td><td class="izq">${esc(g.coordinador)}</td></tr>`).join("")+"</table>"
+  $("diario").innerHTML=sel.length?`<table><tr><th>Año</th><th>Quincena</th><th>Pago</th><th>En Siigo</th><th>Envío</th><th>Fecha</th><th>Empleado</th><th>Desde</th><th>Hasta</th><th>Concepto</th><th>Horas</th><th>Pagadas / compensadas</th><th>Fecha compensación</th><th>OP - NR</th><th>Actividad</th><th>Registró</th></tr>`+
+    sel.map(g=>`<tr><td>${esc(g.anio)}</td><td><b>${esc(g.quincena)}</b></td><td>${g.pagoQ&&g.pagoQ!==g.quincena?`<b>${esc(g.pagoQ)}</b> (atrasada)`:"–"}</td><td>${g.modo!=="Pagadas"?"N/A":g.pagado?"✓":"–"}</td><td>${esc(g.envio)}</td><td>${ddmmaaaa(g.fecha)}</td><td class="izq">${esc(g.nombre)}</td><td>${txtHora(g.desde)}</td><td>${txtHora(g.hastaRec||g.hasta)}${g.hastaRec&&g.hastaRec!==g.hasta?`<br><span class="nota">(salió ${txtHora(g.hasta)})</span>`:""}</td><td>${esc(g.concepto)} · ${esc((CONCEPTOS[g.concepto]||{}).corto||"")}</td><td>${fmt(g.horas)}</td><td>${esc(g.modo)}</td><td>${ddmmaaaa(g.fcomp)||"–"}</td><td>${esc(g.op)}</td><td class="izq">${esc(g.actividad)}</td><td class="izq">${esc(g.coordinador)}</td></tr>`).join("")+"</table>"
     :'<div class="vacio">No hay registros para esa nómina en ese período.</div>';
   const fs=filasSiigo();
   $("siigo").innerHTML=fs.length?`<table><tr><th>A<br>#Contrato</th><th>B<br>Identificación</th><th>C<br>Nombre</th><th>D<br>Novedad</th><th>F<br>Cantidad</th><th>G<br>Fecha inicio</th><th>H<br>Fecha fin</th><th>I<br>Días no háb.</th></tr>`+
@@ -686,7 +737,7 @@ function pdfBase(titulo,coord,r){
 function pdfPie(doc,firma,coord){
   const X=10,W=259.4;let y=doc.lastAutoTable.finalY+4;
   doc.setFont("helvetica","normal");doc.setFontSize(6.2);doc.setTextColor(80);
-  doc.text("10 Extra diurna (6:00 a. m. – 7:00 p. m.) · 11 Extra nocturna (7:00 p. m. – 6:00 a. m.) · 07 Extra diurna dominical o festiva · 12 Extra nocturna dominical o festiva · 08 Trabajo en día festivo (1.90).",X,y);
+  doc.text("10 Extra diurna (6:00 a. m. – 7:00 p. m.) · 11 Extra nocturna (7:00 p. m. – 6:00 a. m.) · 07 Extra diurna dominical o festiva · 12 Extra nocturna dominical o festiva · 08 Trabajo en día festivo (1.90).  Quincena \"10-1 > 12-1\": hora atrasada que se paga en la quincena 12-1.",X,y);
   if(y+42>205){doc.addPage();y=14;}
   const yl=y+24, cw=(W-3*10)/4; doc.setTextColor(20);doc.setDrawColor(50);
   const nombres=["Coordinador que autoriza","Revisado por supervisor","Revisado por Talento Humano","Procesado por nómina"];
@@ -712,7 +763,7 @@ $("pdf-dia").onclick=()=>{
   doc.autoTable(Object.assign({},estPdf,{startY:48,
     head:[[{content:"QUIN-\nCENA",rowSpan:2},{content:"FECHA",rowSpan:2},{content:"HORA",colSpan:2},{content:"NOMBRE DEL FUNCIONARIO",rowSpan:2},{content:"HORAS A LIQUIDAR POR TALENTO HUMANO",colSpan:5},{content:"TOTAL H.E.\nPARA PAGO",rowSpan:2},{content:"TOTAL H.E. PARA\nCOMPENSACIÓN",rowSpan:2},{content:"FECHA DE\nCOMPENSACIÓN",rowSpan:2},{content:"(OP - NR)",rowSpan:2},{content:"ACTIVIDAD QUE SE ENCONTRABA\nREALIZANDO",rowSpan:2}],
       ["INICIO","FIN",...ORDEN.map(k=>CONCEPTOS[k].pdf)]],
-    body:rows.map(x=>[quincena(x.fecha).cod,ddmmaaaa(x.fecha),txtHora(x.desde),txtHora(x.hastaRec||x.hasta),x.nombre,...ORDEN.map(c=>vv(x[c])),x.modo==="Pagadas"?fmt(x.tot):"",x.modo==="Compensadas"?fmt(x.tot):"",ddmmaaaa(x.fcomp),x.op,x.actividad]),
+    body:rows.map(x=>[(x.pagoQ&&x.pagoQ!==quincena(x.fecha).cod)?quincena(x.fecha).cod+"\n> "+x.pagoQ:quincena(x.fecha).cod,ddmmaaaa(x.fecha),txtHora(x.desde),txtHora(x.hastaRec||x.hasta),x.nombre,...ORDEN.map(c=>vv(x[c])),x.modo==="Pagadas"?fmt(x.tot):"",x.modo==="Compensadas"?fmt(x.tot):"",ddmmaaaa(x.fcomp),x.op,x.actividad]),
     foot:[[{content:"TOTAL",colSpan:5},...ORDEN.map(c=>vv(T[c])),vv(T.pag),vv(T.com),{content:"",colSpan:3,styles:{fillColor:[200,200,200]}}]],
     showFoot:"lastPage",
     columnStyles:{0:{cellWidth:11,fontStyle:"bold"},1:{cellWidth:16},2:{cellWidth:15},3:{cellWidth:15},4:{cellWidth:40,halign:"left"},5:{cellWidth:11},6:{cellWidth:11},7:{cellWidth:11},8:{cellWidth:11},9:{cellWidth:11},10:{cellWidth:16},11:{cellWidth:22},12:{cellWidth:21},13:{cellWidth:16},14:{halign:"left"}}
@@ -805,7 +856,14 @@ $("siigo-file").onchange=async e=>{
     const zip=await llenarSiigo(await f.arrayBuffer(),fs,JSZip,DOMParser,XMLSerializer);
     const blob=await zip.generateAsync({type:"blob",mimeType:"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",compression:"DEFLATE"});
     descargar(blob,nombreArchivo(`Novedades Siigo - ${$("a-nomina").value} - ${r.nomPer} ${r.m}-${r.y}`)+".xlsx");
-    $("a-msg").innerHTML=`<div class="msg" style="background:var(--verde-suave);color:var(--verde)">✅ Archivo listo con ${fs.length} fila(s). Revísalo antes de subirlo a Siigo.</div>`;
+    let marca="";
+    try{
+      const ids=regsNomina().filter(g=>g.modo==="Pagadas").map(g=>g.id);
+      const m=await apiPost({action:"admin",op:"marcarPagado",clave:CLAVE,ids,etiqueta:`Siigo ${$("a-nomina").value} - ${r.nomPer} ${r.m}-${r.y} (${ddmmaaaa(hoyStr())})`});
+      if(!m.ok)throw new Error(m.error);
+      regsNomina().forEach(g=>{if(g.modo==="Pagadas"&&!g.pagado)g.pagado="Siigo";});pintarAdmin();
+    }catch(err){marca=` ⚠️ No se pudieron marcar como pagadas (${esc(err.message||"sin respuesta")}); vuelve a llenar el archivo para reintentar.`;}
+    $("a-msg").innerHTML=`<div class="msg" style="background:var(--verde-suave);color:var(--verde)">✅ Archivo listo con ${fs.length} fila(s). Las horas incluidas quedaron marcadas como pagadas. Revísalo antes de subirlo a Siigo.${marca}</div>`;
   }catch(err){$("a-msg").innerHTML=`<div class="msg error">⛔ ${esc(err.message||"No se pudo llenar el archivo.")}</div>`;}
   finally{btn.disabled=false;btn.textContent=txt;e.target.value="";}
 };
