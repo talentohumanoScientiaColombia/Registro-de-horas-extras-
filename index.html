@@ -675,11 +675,10 @@ async function cargarPeriodo(){
     const r=await apiPost({action:"admin",op:"periodo",clave:CLAVE,desde:de,hasta:ha,quincenas});
     if(n!==cargaSeq)return;
     if(!r.ok){if(/contraseña/i.test(r.error||"")){$("salir").click();$("login-msg").innerHTML=`<div class="msg error">⛔ ${esc(r.error)}</div>`;return;}throw new Error(r.error);}
-    DATA={registros:r.registros||[],firmas:r.firmas||{}};$("a-msg").innerHTML="";
-  }catch(e){if(n!==cargaSeq)return;DATA={registros:[],firmas:{}};$("a-msg").innerHTML=`<div class="msg error">⛔ No se pudieron cargar los registros: ${esc(e.message||"sin respuesta")}</div>`;}
+    DATA={registros:r.registros||[],firmas:DATA.firmas||{}};ATR=(r.atrasadas||[]).sort((a,b)=>a.fecha.localeCompare(b.fecha));$("a-msg").innerHTML="";
+  }catch(e){if(n!==cargaSeq)return;DATA={registros:[],firmas:DATA.firmas||{}};ATR=[];$("a-msg").innerHTML=`<div class="msg error">⛔ No se pudieron cargar los registros: ${esc(e.message||"sin respuesta")}</div>`;}
   finally{if(n===cargaSeq)$("admin-panel").classList.remove("cargando");}
-  pintarAdmin();pintarBotonesAtr();
-  if(n===cargaSeq)cargarAtrasadas();
+  pintarAdmin();pintarAtrasadas();
 }
 ["a-mes","a-per"].forEach(id=>$(id).onchange=cargarPeriodo);
 // Nóminas divididas por quincena: al escoger "… Q1" o "… Q2" se ajusta el período solo
@@ -748,7 +747,16 @@ function pdfPie(doc,firma,coord){
 }
 const estPdf={theme:"grid",styles:{font:"helvetica",fontSize:7,cellPadding:1.2,lineColor:[70,70,70],lineWidth:0.2,textColor:20,halign:"center",valign:"middle"},headStyles:{fillColor:[220,232,245],textColor:[25,45,70],fontStyle:"bold",fontSize:6.3,halign:"center",valign:"middle"},footStyles:{fillColor:[255,255,255],textColor:20,fontStyle:"bold"},margin:{left:10,right:10,top:12}};
 function regsCoord(){const c=$("a-coord").value;return DATA.registros.filter(g=>g.coordinador===c).sort(ordenReg);}
-function firmaCoord(regs){for(const g of regs){if(DATA.firmas[g.envioId])return DATA.firmas[g.envioId];}return "";}
+// Las firmas se traen de Google solo cuando se saca un PDF (y se guardan para la próxima vez)
+async function firmaCoord(regs){
+  const env=[...new Set(regs.map(g=>g.envioId))];
+  const falta=env.filter(e=>!(e in DATA.firmas));
+  if(falta.length){
+    try{const r=await apiPost({action:"admin",op:"firmas",clave:CLAVE,envios:falta});if(r.ok){falta.forEach(e=>DATA.firmas[e]=r.firmas[e]||"");}}catch(e){}
+  }
+  for(const e of env){if(DATA.firmas[e])return DATA.firmas[e];}return "";
+}
+async function conEspera(btn,fn){const t=btn.textContent;btn.disabled=true;btn.textContent="Preparando PDF…";try{await fn();}finally{btn.disabled=false;btn.textContent=t;}}
 function agrupar(regs){
   const reg={};
   regs.forEach(g=>{const k=g.envioId+"|"+g.contrato+"|"+g.fecha+"|"+g.desde+"|"+g.hasta;const r=reg[k]=reg[k]||{...g,"10":0,"11":0,"07":0,"12":0,"08":0,tot:0};r[g.concepto]=(r[g.concepto]||0)+g.horas;r.tot+=g.horas;});
@@ -756,7 +764,7 @@ function agrupar(regs){
 }
 const vv=n=>n?fmt(n):"";
 function nombreArchivo(t){return t.replace(/[^\p{L}\p{N} ._-]/gu,"").replace(/\s+/g," ").trim();}
-$("pdf-dia").onclick=()=>{
+$("pdf-dia").onclick=()=>conEspera($("pdf-dia"),async()=>{
   const coord=$("a-coord").value,r=rango(),regs=regsCoord(),rows=agrupar(regs);
   const T={"10":0,"11":0,"07":0,"12":0,"08":0,pag:0,com:0};rows.forEach(x=>{ORDEN.forEach(c=>T[c]+=x[c]);x.modo==="Pagadas"?T.pag+=x.tot:T.com+=x.tot;});
   const doc=pdfBase("INFORMACIÓN DE LA HORA EXTRA — DETALLE DÍA POR DÍA",coord,r);
@@ -768,10 +776,10 @@ $("pdf-dia").onclick=()=>{
     showFoot:"lastPage",
     columnStyles:{0:{cellWidth:11,fontStyle:"bold"},1:{cellWidth:16},2:{cellWidth:15},3:{cellWidth:15},4:{cellWidth:40,halign:"left"},5:{cellWidth:11},6:{cellWidth:11},7:{cellWidth:11},8:{cellWidth:11},9:{cellWidth:11},10:{cellWidth:16},11:{cellWidth:22},12:{cellWidth:21},13:{cellWidth:16},14:{halign:"left"}}
   }));
-  pdfPie(doc,firmaCoord(regs),coord);
+  pdfPie(doc,await firmaCoord(regs),coord);
   doc.save(nombreArchivo(`Horas extras dia por dia - ${coord} - ${r.nomPer} ${r.m}-${r.y}`)+".pdf");
-};
-$("pdf-con").onclick=()=>{
+});
+$("pdf-con").onclick=()=>conEspera($("pdf-con"),async()=>{
   const coord=$("a-coord").value,r=rango(),regs=regsCoord(),rows=agrupar(regs);
   const cons={};rows.forEach(x=>{const c=cons[x.contrato]=cons[x.contrato]||{nombre:x.nombre,"10":0,"11":0,"07":0,"12":0,"08":0,pag:0,com:0,dias:new Set()};ORDEN.forEach(k=>c[k]+=x[k]);x.modo==="Pagadas"?c.pag+=x.tot:c.com+=x.tot;c.dias.add(x.fecha);});
   const L=Object.values(cons).sort((a,b)=>a.nombre.localeCompare(b.nombre));
@@ -785,9 +793,9 @@ $("pdf-con").onclick=()=>{
     showFoot:"lastPage",
     columnStyles:{0:{cellWidth:70,halign:"left"},9:{fontStyle:"bold"}}
   }));
-  pdfPie(doc,firmaCoord(regs),coord);
+  pdfPie(doc,await firmaCoord(regs),coord);
   doc.save(nombreArchivo(`Horas extras consolidado - ${coord} - ${r.nomPer} ${r.m}-${r.y}`)+".pdf");
-};
+});
 
 /* ---------- Archivo de Siigo (JSZip) ---------- */
 // Llena la pestaña "Novedades" (filas 6 a 504, columnas A-I) conservando fórmulas, listas y formatos.
