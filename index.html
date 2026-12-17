@@ -780,8 +780,9 @@ function nomsTexto(){const todas=listaNominasAdmin();const sel=[...NOMS_PDF];ret
 const ordenNom=(a,b)=>a.nomina.localeCompare(b.nomina)||ordenReg(a,b);
 function regsPdf(){return DATA.registros.filter(g=>NOMS_PDF&&NOMS_PDF.has(g.nomina)).sort(ordenNom);}
 
-function pdfBase(titulo,r){
-  const {jsPDF}=window.jspdf; const doc=new jsPDF({orientation:"landscape",unit:"mm",format:"letter"});
+function pdfBase(titulo,r,alto){
+  const {jsPDF}=window.jspdf;
+  const doc=alto?new jsPDF({orientation:alto>279.4?"portrait":"landscape",unit:"mm",format:[279.4,alto]}):new jsPDF({orientation:"landscape",unit:"mm",format:"letter"});
   const X=10,W=259.4; doc.setLineWidth(0.25); doc.setDrawColor(70);
   doc.rect(X,10,W,18); doc.line(X+62,10,X+62,28); doc.line(X+W-62,10,X+W-62,28); doc.line(X+62,19,X+W-62,19);
   try{doc.addImage(LOGO,"JPEG",X+8,12,46,14.8);}catch(e){}
@@ -804,7 +805,7 @@ function pdfBase(titulo,r){
 }
 // Pie: firma (la más reciente) de cada coordinador que aparece en el PDF + revisiones
 function pdfPie(doc,firmas){
-  const X=10,W=259.4;let y=doc.lastAutoTable.finalY+4;
+  const X=10,W=259.4,ph=doc.internal.pageSize.getHeight();let y=doc.lastAutoTable.finalY+4;
   doc.setFont("helvetica","normal");doc.setFontSize(6.2);doc.setTextColor(80);
   doc.text("10 Extra diurna (6:00 a. m. – 7:00 p. m.) · 11 Extra nocturna (7:00 p. m. – 6:00 a. m.) · 07 Extra diurna dominical o festiva · 12 Extra nocturna dominical o festiva · 08 Trabajo en día festivo (1.90).  Quincena \"10-1 > 12-1\": hora atrasada que se paga en la quincena 12-1.",X,y);
   const cw=(W-3*10)/4, alto=27;
@@ -812,10 +813,10 @@ function pdfPie(doc,firmas){
   y+=6;
   doc.setTextColor(20);doc.setDrawColor(50);
   if(firmas.length){
-    if(y+8>200){doc.addPage();y=14;}
+    if(y+8>ph-16){doc.addPage();y=14;}
     doc.setFont("helvetica","bold");doc.setFontSize(7.5);doc.text("Coordinadores que registraron y autorizan:",X,y);y+=2;
     for(let f=0;f<filasF;f++){
-      if(y+alto>205){doc.addPage();y=14;}
+      if(y+alto>ph-11){doc.addPage();y=14;}
       firmas.slice(f*4,f*4+4).forEach(([coord,img],i)=>{
         const x=X+i*(cw+10),yl=y+18;
         if(img){try{doc.addImage(img,"PNG",x+cw/2-24,yl-16.5,48,16);}catch(e){}}
@@ -825,10 +826,24 @@ function pdfPie(doc,firmas){
       y+=alto;
     }
   }
-  if(y+32>205){doc.addPage();y=14;}
+  if(y+32>ph-9){doc.addPage();y=14;}
   const yl=y+18,c3=(W-2*12)/3;
   ["Revisado por supervisor","Revisado por Talento Humano","Procesado por nómina"].forEach((t,i)=>{const x=X+i*(c3+12);doc.line(x,yl,x+c3,yl);doc.setFont("helvetica","bold");doc.setFontSize(7.5);doc.text(t,x+c3/2,yl+4,{align:"center"});});
   doc.setFont("helvetica","bold");doc.setFontSize(7.5);doc.text("Observaciones:",X,yl+12);doc.line(X,yl+19,X+W,yl+19);
+  doc.__fin=yl+19;
+}
+// Tamaño de la hoja: la letra siempre es la normal.
+// - Si cabe en una hoja carta: hoja carta normal.
+// - Si se pasa un poco (al imprimir se puede reducir la escala a 65 % o más): una sola hoja más larga,
+//   para que al imprimir con "Ajustar a la página" o bajando la escala quede en una sola hoja.
+// - Si es mucha información: varias hojas carta normales.
+const PDF_MAX_ALTO=330;
+async function armarPdf(construir){
+  const normal=await construir(null);
+  if(normal.getNumberOfPages()<=1)return normal;
+  const prueba=await construir(3000);
+  const alto=Math.ceil(prueba.__fin+9);
+  return alto<=PDF_MAX_ALTO?await construir(alto):normal;
 }
 const estPdf={theme:"grid",styles:{font:"helvetica",fontSize:6.6,cellPadding:1.1,lineColor:[70,70,70],lineWidth:0.2,textColor:20,halign:"center",valign:"middle"},headStyles:{fillColor:[220,232,245],textColor:[25,45,70],fontStyle:"bold",fontSize:6.1,halign:"center",valign:"middle"},footStyles:{fillColor:[255,255,255],textColor:20,fontStyle:"bold"},margin:{left:10,right:10,top:12}};
 // Firmas: se traen de Google solo al sacar el PDF; de cada coordinador se usa la de su envío más reciente
@@ -858,16 +873,19 @@ const filaSub=(txt,cols,styles)=>cols.map((c,i)=>({content:i===0?txt:c,styles:Ob
 $("pdf-dia").onclick=()=>conEspera($("pdf-dia"),async()=>{
   const r=rango(),regs=regsPdf(),rows=agrupar(regs);
   const T={"10":0,"11":0,"07":0,"12":0,"08":0,pag:0,com:0};rows.forEach(x=>{ORDEN.forEach(c=>T[c]+=x[c]);x.modo==="Pagadas"?T.pag+=x.tot:T.com+=x.tot;});
-  const doc=pdfBase("INFORMACIÓN DE LA HORA EXTRA — DETALLE DÍA POR DÍA",r);
+  const firmas=await firmasCoordinadores(regs);
+  const doc=await armarPdf(async alto=>{
+  const doc=pdfBase("INFORMACIÓN DE LA HORA EXTRA — DETALLE DÍA POR DÍA",r,alto);
   doc.autoTable(Object.assign({},estPdf,{startY:48,
     head:[[{content:"QUIN-\nCENA",rowSpan:2},{content:"FECHA",rowSpan:2},{content:"HORA",colSpan:2},{content:"NOMBRE DEL FUNCIONARIO",rowSpan:2},{content:"NÓMINA",rowSpan:2},{content:"HORAS A LIQUIDAR POR TALENTO HUMANO",colSpan:5},{content:"TOTAL\nPARA PAGO",rowSpan:2},{content:"TOTAL PARA\nCOMPEN-\nSACIÓN",rowSpan:2},{content:"FECHA DE\nCOMPEN-\nSACIÓN",rowSpan:2},{content:"(OP - NR)",rowSpan:2},{content:"COORDINADOR\nQUE REGISTRÓ",rowSpan:2},{content:"ACTIVIDAD QUE SE\nENCONTRABA REALIZANDO",rowSpan:2}],
       ["INICIO","FIN",...ORDEN.map(k=>CONCEPTOS[k].pdf)]],
     body:rows.map(x=>[(x.pagoQ&&x.pagoQ!==quincena(x.fecha).cod)?quincena(x.fecha).cod+"\n> "+x.pagoQ:quincena(x.fecha).cod,ddmmaaaa(x.fecha),txtHora(x.desde),txtHora(x.hastaRec||x.hasta),x.nombre,x.nomina,...ORDEN.map(c=>vv(x[c])),x.modo==="Pagadas"?fmt(x.tot):"",x.modo==="Compensadas"?fmt(x.tot):"",ddmmaaaa(x.fcomp),x.op,x.coordinador,x.actividad]),
     foot:[[{content:"TOTAL",colSpan:6},...ORDEN.map(c=>vv(T[c])),vv(T.pag),vv(T.com),{content:"",colSpan:4,styles:{fillColor:[200,200,200]}}]],
     showFoot:"lastPage",
-    columnStyles:{0:{cellWidth:10,fontStyle:"bold"},1:{cellWidth:15},2:{cellWidth:13},3:{cellWidth:13},4:{cellWidth:31,halign:"left"},5:{cellWidth:17},6:{cellWidth:9},7:{cellWidth:9},8:{cellWidth:9},9:{cellWidth:9},10:{cellWidth:9},11:{cellWidth:12},12:{cellWidth:13},13:{cellWidth:15},14:{cellWidth:14},15:{cellWidth:27,halign:"left"},16:{halign:"left"}}
+    columnStyles:{0:{cellWidth:10,fontStyle:"bold"},1:{cellWidth:15},2:{cellWidth:13},3:{cellWidth:13},4:{cellWidth:40,halign:"left"},5:{cellWidth:17},6:{cellWidth:9},7:{cellWidth:9},8:{cellWidth:9},9:{cellWidth:9},10:{cellWidth:9},11:{cellWidth:12},12:{cellWidth:13},13:{cellWidth:15},14:{cellWidth:14},15:{cellWidth:27,halign:"left"},16:{halign:"left"}}
   }));
-  pdfPie(doc,await firmasCoordinadores(regs));
+  pdfPie(doc,firmas);
+  return doc;});
   doc.save(nombreArchivo(`Horas extras dia por dia - ${nomsTexto()} - ${r.nomPer} ${r.m}-${r.y}`)+".pdf");
 });
 $("pdf-con").onclick=()=>conEspera($("pdf-con"),async()=>{
@@ -879,16 +897,19 @@ $("pdf-con").onclick=()=>conEspera($("pdf-con"),async()=>{
   const body=[];const noms=[...new Set(L.map(c=>c.nomina))];
   noms.forEach(n=>{L.filter(c=>c.nomina===n).forEach(c=>body.push(fila(c)));});
   const T=suma(L);
-  const doc=pdfBase("CONSOLIDADO DE HORAS EJECUTADAS POR FUNCIONARIO",r);
+  const firmas=await firmasCoordinadores(regs);
+  const doc=await armarPdf(async alto=>{
+  const doc=pdfBase("CONSOLIDADO DE HORAS EJECUTADAS POR FUNCIONARIO",r,alto);
   doc.autoTable(Object.assign({},estPdf,{startY:48,
-    head:[[{content:"NOMBRE DEL FUNCIONARIO",rowSpan:2},{content:"NÓMINA",rowSpan:2},{content:"COORDINADOR(ES)\nQUE REGISTRÓ",rowSpan:2},{content:"DÍAS CON H.E.",rowSpan:2},{content:"HORAS A LIQUIDAR POR TALENTO HUMANO",colSpan:5},{content:"TOTAL PARA PAGO",rowSpan:2},{content:"TOTAL PARA COMPENSACIÓN",rowSpan:2},{content:"TOTAL HORAS",rowSpan:2}],
+    head:[[{content:"NOMBRE DEL FUNCIONARIO",rowSpan:2},{content:"NÓMINA",rowSpan:2},{content:"COORDINADOR(ES)\nQUE REGISTRÓ",rowSpan:2},{content:"DÍAS CON H.E.",rowSpan:2},{content:"HORAS A LIQUIDAR POR TALENTO HUMANO",colSpan:5},{content:"TOTAL PARA\nPAGO",rowSpan:2},{content:"TOTAL PARA\nCOMPENSACIÓN",rowSpan:2},{content:"TOTAL\nHORAS",rowSpan:2}],
       ORDEN.map(k=>CONCEPTOS[k].pdf)],
     body,
     foot:[["TOTAL","","","",...ORDEN.map(k=>vv(T[k])),vv(T.pag),vv(T.com),fmt(T.pag+T.com)]],
     showFoot:"lastPage",
     columnStyles:{0:{cellWidth:58,halign:"left"},1:{cellWidth:26},2:{cellWidth:50,halign:"left"},3:{cellWidth:14},11:{fontStyle:"bold"}}
   }));
-  pdfPie(doc,await firmasCoordinadores(regs));
+  pdfPie(doc,firmas);
+  return doc;});
   doc.save(nombreArchivo(`Horas extras consolidado - ${nomsTexto()} - ${r.nomPer} ${r.m}-${r.y}`)+".pdf");
 });
 
